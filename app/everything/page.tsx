@@ -11,6 +11,7 @@ import {
   Tv, Book, BookOpen, Trophy, Gamepad2, Smartphone, ExternalLink,
   Users, Star, TrendingUp, Clock, Heart, Share2, Filter, Mic
 } from "lucide-react";
+import Watermark from "@/components/Watermark";
 
 // Types for external links
 interface ExternalLink {
@@ -143,7 +144,7 @@ const sectionsData: Section[] = [
         links: [
            { name: "prime shows", url: "https://primeshows.uk/", description: "copy of AMAZON prime but fully free", category: "Official" },
          
-         { name: "Moviesda", url: "https://moviesda31.com/", description: "watch and download all tamil movies", category: "Official" },
+         { name: "Moviesda", url: "https://moviezda.co/", description: "watch and download all tamil movies", category: "Official" },
            { name: "isaidub", url: "https://isaidub.green/", description: "watch and download all english dubbed movies and series", category: "Official" },
            { name: "kutty movies", url: "https://kuttymovies1.free/", description: "Download all tamil and english dubbed movies and series at one plce", category: "Official" },
            { name: "tamil blasters", url: "https://tamilblasters.garden/", description: "watch and download all tamil and tamil dubbed movies", category: "Official" },
@@ -567,6 +568,7 @@ export default function EverythingPage() {
 
   return (
     <div className="min-h-screen bg-[#050505] text-white selection:bg-pink-500/30">
+      <Watermark />
       {/* ... */}
       <Toaster position="top-right" toastOptions={{ style: { background: "#111", color: "#fff", border: "1px solid rgba(236,72,153,0.2)" } }} />
 
@@ -575,9 +577,9 @@ export default function EverythingPage() {
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div onClick={() => router.push("/")} className="flex items-center gap-2 cursor-pointer shrink-0">
             <img src="/ds-logo.png"
-              alt="DS Entertainment Zone Logo" className="w-16 h-16 object-contain drop-shadow-lg" /> <p>d.s entertain ment zone</p>
+              alt="DV Entertainment Zone Logo" className="w-16 h-16 object-contain drop-shadow-lg" />
             <span className="text-xl font-bold tracking-tight hidden sm:inline">
-              DS <span className="text-pink-600">Entertainment Zone</span>
+              DV <span className="text-pink-600">Entertainment Zone</span>
             </span>
           </div>
                   </div>

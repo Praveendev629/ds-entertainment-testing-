@@ -1,13 +1,13 @@
 import type { Metadata, Viewport } from "next";
 
 export const metadata: Metadata = {
-  title: "DS Admin Panel",
-  description: "Manage users, sessions and access for DS Entertainment Zone.",
+  title: "DV Admin Panel",
+  description: "Manage users, sessions and access for DV Entertainment Zone.",
   manifest: "/admin-manifest.webmanifest",
-  applicationName: "DS Admin Panel",
+  applicationName: "DV Admin Panel",
   appleWebApp: {
     capable: true,
-    title: "DS Admin",
+    title: "DV Admin",
     statusBarStyle: "black-translucent",
   },
   icons: {

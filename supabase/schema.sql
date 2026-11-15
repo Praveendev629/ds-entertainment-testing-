@@ -1,5 +1,5 @@
 -- ============================================================
--- DS Entertainment Zone - Supabase Schema
+-- DV Entertainment Zone - Supabase Schema
 -- ============================================================
 
 -- 1. Users table

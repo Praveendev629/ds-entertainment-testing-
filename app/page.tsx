@@ -9,6 +9,7 @@ import {
   Download, Play, Pause, Volume2, VolumeX, Maximize2, Minimize2,
   Tv, SkipForward, SkipBack, Home, Settings, User, Heart, Mic,
 } from "lucide-react";
+import Watermark from "@/components/Watermark";
 
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -243,7 +244,7 @@ function VideoPlayer({ url, title, onClose }: { url: string; title: string; onCl
             <div className="flex items-center justify-between">
               <div className="flex flex-col max-w-[80%]">
                 <h3 className="text-white font-bold text-base sm:text-lg drop-shadow-lg line-clamp-1">{title}</h3>
-                <span className="text-pink-500 text-[8px] sm:text-[10px] font-black uppercase tracking-widest">Watching Online • DS Entertainment Zone</span>
+                <span className="text-pink-500 text-[8px] sm:text-[10px] font-black uppercase tracking-widest">Watching Online • DV Entertainment Zone</span>
               </div>
               <button onClick={onClose} className="p-2 bg-white/10 hover:bg-pink-600 rounded-full transition-colors backdrop-blur-md">
                 <X className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -518,7 +519,7 @@ export default function HomePage() {
               ease: "easeInOut"
             }}
             src="/ds-logo.png"
-            alt="DS Entertainment Zone Logo" 
+            alt="DV Entertainment Zone Logo" 
             className="w-64 h-64 mx-auto object-contain relative z-10 drop-shadow-[0_0_15px_rgba(236,72,153,0.5)]" 
           />
         </motion.div>
@@ -545,7 +546,7 @@ export default function HomePage() {
           >
              {/* Main Logo Text */}
              <h1 className="font-black text-4xl md:text-5xl tracking-tighter text-transparent bg-clip-text bg-gradient-to-br from-white via-pink-100 to-pink-500 drop-shadow-lg">
-              DS
+              DV
             </h1>
           </motion.div>
 
@@ -559,6 +560,15 @@ export default function HomePage() {
               Entertainment Zone
             </p>
           </motion.div>
+
+          <motion.p
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.8, delay: 1.2 }}
+            className="mt-4 text-[10px] md:text-xs font-bold uppercase tracking-[0.35em] text-transparent bg-clip-text bg-gradient-to-r from-pink-300 via-white to-pink-400"
+          >
+            Dharshan Vishnupriya
+          </motion.p>
         </div>
 
       </motion.div>
@@ -581,7 +591,7 @@ export default function HomePage() {
               transition={{ type: "spring", stiffness: 400, damping: 10 }}
             >
               <img src="/ds-logo.png"
-                alt="DS Entertainment Zone Logo" className="w-16 h-16 object-contain drop-shadow-lg" />
+                alt="DV Entertainment Zone Logo" className="w-16 h-16 object-contain drop-shadow-lg" />
             </motion.div>
             <motion.span 
               initial={{ opacity: 0, x: -20 }}
@@ -589,7 +599,7 @@ export default function HomePage() {
               transition={{ delay: 0.2, type: "spring", stiffness: 300 }}
               className="text-xl font-bold tracking-tight hidden sm:inline bg-gradient-to-r from-pink-500 via-pink-600 to-purple-600 bg-clip-text text-transparent"
             >
-              DS <span className="font-black">ENTERTAINMENT</span> ZONE
+              DV <span className="font-black">ENTERTAINMENT</span> ZONE
             </motion.span>
           </div>
           {/* Desktop search */}
@@ -600,7 +610,7 @@ export default function HomePage() {
               value={search} onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-11 pr-4 py-2 bg-white/5 border border-white/10 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-600/30 focus:border-pink-600/30 transition-all placeholder:text-zinc-600 text-sm" />
           </div>
-          {/* Mobile DS - Entertainment Zone text */}
+          {/* Mobile DV - Entertainment Zone text */}
           <div className="sm:hidden flex-1 text-center">
             <motion.span 
               initial={{ opacity: 0, scale: 0.8 }}
@@ -608,7 +618,7 @@ export default function HomePage() {
               transition={{ delay: 0.3, type: "spring", stiffness: 300 }}
               className="text-xl font-bold tracking-tight bg-gradient-to-r from-pink-500 via-pink-600 to-purple-600 bg-clip-text text-transparent"
             >
-              DS <span className="font-black">ENTERTAINMENT</span> ZONE
+              DV <span className="font-black">ENTERTAINMENT</span> ZONE
             </motion.span>
           </div>
         </div>
@@ -617,6 +627,7 @@ export default function HomePage() {
       
       {/* Main content */}
       <main className="max-w-7xl mx-auto px-4 py-8">
+        <Watermark bottom={24} />
         {selectedCategory ? (
           /* ── Category / Movie List View ── */
           <div className="space-y-8">
@@ -648,7 +659,7 @@ export default function HomePage() {
             {moviesLoading ? (
               <div className="flex flex-col items-center justify-center py-32 space-y-4">
                 <Loader2 className="w-10 h-10 text-pink-600 animate-spin" />
-                <p className="text-zinc-500 font-medium">Powering up the DS Entertainment Zone engine...</p>
+                <p className="text-zinc-500 font-medium">Powering up the DV Entertainment Zone engine...</p>
               </div>
             ) : isAlphaList ? (
               /* A-Z letter buttons */
@@ -777,7 +788,7 @@ export default function HomePage() {
                   <h3 className="font-bold text-lg line-clamp-1 text-pink-500">
                     {details?.name || breadcrumb[breadcrumb.length - 1]?.name || "Loading..."}
                   </h3>
-                  <p className="text-[10px] text-zinc-500 mt-1 uppercase tracking-widest font-black">DS Entertainment Zone link extractor</p>
+                  <p className="text-[10px] text-zinc-500 mt-1 uppercase tracking-widest font-black">DV Entertainment Zone link extractor</p>
                 </div>
                 <button onClick={closeModal} className="p-2 hover:bg-white/5 rounded-xl text-zinc-500 hover:text-white transition-colors shrink-0">
                   <X className="w-5 h-5" />
@@ -939,7 +950,7 @@ export default function HomePage() {
 
               {/* Modal footer */}
               <div className="p-4 bg-pink-600 text-center shrink-0">
-                <p className="text-[10px] text-white uppercase tracking-widest font-black">Powered by DS Entertainment Zone engine</p>
+                <p className="text-[10px] text-white uppercase tracking-widest font-black">Powered by DV Entertainment Zone engine</p>
               </div>
             </motion.div>
           </div>

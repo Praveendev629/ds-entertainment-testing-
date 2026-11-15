@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import InstallAppButton from "@/components/InstallAppButton";
+import Watermark from "@/components/Watermark";
 
 interface AdminUser {
   id: string;
@@ -112,6 +113,7 @@ export default function AdminPage() {
 
   return (
     <div className="min-h-screen bg-[#050505] text-white">
+      <Watermark />
       {/* Header */}
       <header className="sticky top-0 z-40 backdrop-blur-md bg-black/50 border-b border-pink-600/10">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
@@ -124,7 +126,12 @@ export default function AdminPage() {
             </button>
             <div className="flex items-center gap-2">
               <Shield className="w-5 h-5 text-pink-500" />
-              <span className="text-lg font-bold">Admin Dashboard</span>
+              <div className="flex flex-col leading-tight">
+                <span className="text-lg font-bold">Admin Dashboard</span>
+                <span className="text-[10px] font-medium uppercase tracking-[0.2em] text-pink-400/80">
+                  Dharshan Vishnupriya
+                </span>
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-2">

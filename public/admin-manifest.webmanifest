@@ -1,7 +1,7 @@
 {
-  "name": "DS Admin Panel",
-  "short_name": "DS Admin",
-  "description": "Manage users, sessions and access for DS Entertainment Zone.",
+  "name": "DV Admin Panel",
+  "short_name": "DV Admin",
+  "description": "Manage users, sessions and access for DV Entertainment Zone.",
   "start_url": "/admin",
   "scope": "/",
   "display": "standalone",

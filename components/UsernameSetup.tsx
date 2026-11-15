@@ -49,7 +49,7 @@ export default function UsernameSetup({ onSubmit }: Props) {
             <div className="w-16 h-16 bg-pink-600/10 border border-pink-600/20 rounded-2xl flex items-center justify-center mb-4">
               <User className="w-8 h-8 text-pink-500" />
             </div>
-            <h1 className="text-xl font-bold text-white text-center">Welcome to DS Entertainment</h1>
+            <h1 className="text-xl font-bold text-white text-center">Welcome to DV Entertainment</h1>
             <p className="text-sm text-zinc-500 text-center mt-2">Enter your name to get started</p>
           </div>
 

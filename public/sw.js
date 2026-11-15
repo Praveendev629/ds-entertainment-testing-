@@ -1,8 +1,8 @@
-/* DS Entertainment Zone service worker */
+/* DV Entertainment Zone service worker */
 const VERSION = "v1";
-const PAGES_CACHE = `ds-pages-${VERSION}`;
-const STATIC_CACHE = `ds-static-${VERSION}`;
-const MEDIA_CACHE = `ds-media-${VERSION}`;
+const PAGES_CACHE = `DV-pages-${VERSION}`;
+const STATIC_CACHE = `DV-static-${VERSION}`;
+const MEDIA_CACHE = `DV-media-${VERSION}`;
 const KEEP_CACHES = [PAGES_CACHE, STATIC_CACHE, MEDIA_CACHE];
 
 const PRECACHE_URLS = [

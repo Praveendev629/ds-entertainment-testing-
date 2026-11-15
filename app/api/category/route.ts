@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const SITES: Record<string, string> = {
-  moviesda: "https://moviesda31.com/",
+  moviesda: "https://moviezda.co/",
   isaidub: "https://isaidub.green",
   animesalt: "https://animesalt.cx",
 };
@@ -83,7 +83,7 @@ function hasMovieAnchors(html: string): boolean {
     if (href.includes("atoz") || href.match(/\/([a-z])$/i)) continue;
     if (href.includes(".jpg") || href.includes(".png") || href.includes(".gif") || href.includes(".mp4") || href.includes(".zip")) continue;
 
-    if (href.startsWith("http") && !href.includes("isaidub.green") && !href.includes("moviesda31.com")) continue;
+    if (href.startsWith("http") && !href.includes("isaidub.green") && !href.includes("moviezda.co")) continue;
     if (href.startsWith("/") || href.includes("/movie/") || href.includes("-movies") || href.includes("/tamil-")) {
       count += 1;
       if (count > 4) return true;
@@ -301,12 +301,12 @@ function extractMoviesFromPage(
       const hasYear = /\(\d{4}\)/.test(text);
       
       const isMovieUrl = url.includes("/movie/") || url.includes("/series/") || /-(?:movie|moviesda)(?:\/|$)/i.test(url);
-      const isInternal = url.startsWith("/") || url.includes("moviesda31.com") || url.includes("animesalt.cx");
+      const isInternal = url.startsWith("/") || url.includes("moviezda.co") || url.includes("animesalt.cx");
       const isLetterOrPage = !!url.match(/\/[a-z]([\/#]|$)/) || !!url.match(/\/page\/(\d+)/);
       const isNotIndex = !isLetterOrPage;
       
       if (site === "moviesda") {
-        return isInternal && isNotIndex && (isMovieUrl || hasYear || url.includes("tamil-movies") || url.includes("moviesda31.com/tamil-movies"));
+        return isInternal && isNotIndex && (isMovieUrl || hasYear || url.includes("tamil-movies") || url.includes("moviezda.co/tamil-movies"));
       }
 
       if (site === "animesalt") {

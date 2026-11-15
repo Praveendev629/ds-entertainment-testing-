@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import Watermark from "@/components/Watermark";
 
 export default function AnimePage() {
   const router = useRouter();
@@ -22,6 +23,7 @@ export default function AnimePage() {
 
   return (
     <div className="h-screen bg-[#050505] text-white overflow-hidden">
+      <Watermark bottom={6} />
       {/* Header */}
       <header className="sticky top-0 z-50 backdrop-blur-md bg-black/80 border-b border-pink-600/20">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
@@ -35,11 +37,11 @@ export default function AnimePage() {
             <div className="flex items-center gap-2">
               <img
                 src="/ds-logo.png"
-                alt="DS Entertainment Zone Logo"
+                alt="DV Entertainment Zone Logo"
                 className="w-10 h-10 object-contain"
               />
               <span className="text-xl font-bold tracking-tight">
-                DS <span className="text-pink-600">Entertainment Zone</span>
+                DV <span className="text-pink-600">Entertainment Zone</span>
               </span>
             </div>
           </div>

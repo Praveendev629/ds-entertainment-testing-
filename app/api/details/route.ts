@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const SITES: Record<string, string> = {
-  moviesda: "https://moviesda31.com",
+  moviesda: "https://moviezda.co",
   isaidub: "https://isaidub.green",
   animesalt: "https://animesalt.cx",
 };
@@ -311,7 +311,7 @@ async function resolveIsaidubChain(
   for (const link of onestreamLinks) {
     try {
       // For now, just pass the onestream URL - the frontend will resolve it
-      // This avoids making the details API too slow
+      // This avoiDS making the details API too slow
       resolvedOnestreamLinks.push({
         name: link.name,
         url: `/api/stream-resolve?url=${encodeURIComponent(link.url)}`

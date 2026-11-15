@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import * as cheerio from "cheerio";
 
 const SITES: Record<string, string> = {
-  moviesda: "https://moviesda31.com",
+  moviesda: "https://moviezda.co",
   isaidub: "https://isaidub.green",
   animesalt: "https://animesalt.cx",
 };

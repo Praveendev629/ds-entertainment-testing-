@@ -1,6 +1,6 @@
 {
-  "name": "DS Entertainment Zone",
-  "short_name": "DS Ent",
+  "name": "DV Entertainment Zone",
+  "short_name": "DV Ent",
   "description": "Download the latest movies with direct links and no ads.",
   "start_url": "/",
   "scope": "/",
