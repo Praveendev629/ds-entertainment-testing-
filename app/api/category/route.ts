@@ -190,69 +190,57 @@ function isAtoZIndexFor(html: string, site: string): boolean {
   return !hasMovieAnchors(html, site);
 }
 
+/** Normalize scraped link text into a clean title. */
+function normalizeTitle(raw: string): string {
+  let t = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  // Cut junk after the year marker, e.g. "Maxton Hall (2026) NEW 5 Cast: N/A…"
+  const ym = t.match(/^(.+?\(\d{4}\))/);
+  if (ym) t = ym[1].trim();
+  return t;
+}
+
 /** Detect total pages from HTML */
 function getLastPage(html: string, site: string): number {
   let max = 1;
+  const bump = (s: string) => {
+    const n = parseInt(s, 10);
+    if (Number.isFinite(n) && n > max) max = n;
+  };
 
-  if (site === "isaidub") {
-    const re1 = /\?get-page=(\d+)/g;
+  for (const re of [/\?get-page=(\d+)/g, /\?page=(\d+)/g]) {
     let m: RegExpExecArray | null;
-    while ((m = re1.exec(html)) !== null) {
-      const n = parseInt(m[1]);
-      if (n > max) max = n;
-    }
-
-    const re2 = /(?:Page\s+\d+\s+of\s+|showing\s+\d+\s+of\s+)(\d+)/gi;
-    let m2: RegExpExecArray | null;
-    while ((m2 = re2.exec(html)) !== null) {
-      const n = parseInt(m2[1]);
-      if (n > max) max = n;
-    }
-
-    const re3 = /href="[^"]*\/([a-zA-Z])\/(\d+)(?:\/|")/gi;
-    let m3: RegExpExecArray | null;
-    while ((m3 = re3.exec(html)) !== null) {
-      const n = parseInt(m3[2]);
-      if (n > max) max = n;
-    }
-
-    return max;
-  }
-
-  const queryRe = /\?page=(\d+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = queryRe.exec(html)) !== null) {
-    const n = parseInt(m[1]);
-    if (n > max) max = n;
+    while ((m = re.exec(html)) !== null) bump(m[1]);
   }
 
   const pathRe = /href="[^"]*\/page\/(\d+)(?:\/|")/gi;
   let m2: RegExpExecArray | null;
-  while ((m2 = pathRe.exec(html)) !== null) {
-    const n = parseInt(m2[1]);
-    if (n > max) max = n;
-  }
+  while ((m2 = pathRe.exec(html)) !== null) bump(m2[1]);
 
   const letterPathRe = /href="[^"]*\/[a-zA-Z]\/(\d+)(?:\/|")/gi;
   let m3: RegExpExecArray | null;
-  while ((m3 = letterPathRe.exec(html)) !== null) {
-    const n = parseInt(m3[2]);
-    if (n > max) max = n;
-  }
+  while ((m3 = letterPathRe.exec(html)) !== null) bump(m3[1]);
+
+  // "Showing Page 1 of 210" / "Page 1 of 14" (tags stripped first)
+  const textHtml = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const infoRe = /(?:Page\s+\d+\s+of\s+|Showing\s+Page\s+\d+\s+of\s+)(\d+)/gi;
+  let m4: RegExpExecArray | null;
+  while ((m4 = infoRe.exec(textHtml)) !== null) bump(m4[1]);
 
   return max;
 }
 
-function usesMoviesdaPathPagination(html: string): boolean {
-  return (
-    /href="[^"]*\/page\/(\d+)(?:\/|")/gi.test(html) ||
-    /href="[^"]*\/[a-zA-Z]\/\d+(?:\/|")/gi.test(html)
-  );
-}
+type PageMode =
+  | { kind: "query"; param: string }
+  | { kind: "path-letter" }
+  | { kind: "path-page" };
 
-function isMoviesdaLetterPageUrl(url: string): boolean {
-  const cleaned = url.split("?")[0].replace(/\/+$/, "");
-  return /(?:atoz|tamil-movies)\/[a-zA-Z](?:\/page\/\d+)?$/.test(cleaned);
+/** Detect how this page's pagination links are built. */
+function detectPageMode(html: string, site: string): PageMode {
+  if (/\?get-page=\d+/.test(html)) return { kind: "query", param: "get-page" };
+  if (/\?page=\d+/.test(html)) return { kind: "query", param: "page" };
+  if (/href="[^"]*\/[a-z]\/\d+(?:\/|")/i.test(html)) return { kind: "path-letter" };
+  if (/href="[^"]*\/page\/\d+(?:\/|")/i.test(html)) return { kind: "path-page" };
+  return { kind: "query", param: site === "isaidub" ? "get-page" : "page" };
 }
 
 function isIsaidubLetterPageUrl(url: string): boolean {
@@ -284,7 +272,7 @@ function extractMoviesFromPage(
 ): { title: string; url: string }[] {
   const movies: { title: string; url: string }[] = [];
   const push = (title: string, url: string) => {
-    const t = title.trim();
+    const t = normalizeTitle(title);
     const u = url.trim();
     if (!t || t.length < 2 || !u) return;
     if (isMoviesdaPromo(t, u)) return;
@@ -322,7 +310,10 @@ function extractMoviesFromPage(
     /<li[^>]*class="[^"]*movie-list-item[^"]*"[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/li>/gi;
   let liMatch: RegExpExecArray | null;
   while ((liMatch = liRe.exec(html)) !== null) {
-    push(liMatch[2].replace(/<[^>]*>/g, ""), liMatch[1]);
+    const anchorHtml = liMatch[2];
+    const h3 = anchorHtml.match(/<h3[^>]*class="[^"]*movie-title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i);
+    const title = normalizeTitle(h3 ? h3[1] : anchorHtml);
+    push(title, liMatch[1]);
   }
   if (movies.length > 0) {
     console.log(`extractMoviesFromPage (movie-list-item): ${movies.length}`);
@@ -408,24 +399,12 @@ function extractMoviesFromPage(
   return movies;
 }
 
-function buildPageUrl(
-  p: number,
-  fullUrl: string,
-  site: string,
-  pageMode: string,
-  isMoviesdaLetterPage: boolean,
-  isIsaidubLetterPage: boolean,
-  isAnimesaltPage: boolean
-): string {
+function buildPageUrl(p: number, fullUrl: string, mode: PageMode): string {
   const basePageUrl = fullUrl.replace(/\/$/, "");
-  if (isIsaidubLetterPage) return `${basePageUrl}/${p}`;
-  if (isMoviesdaLetterPage || isAnimesaltPage) {
-    const sep = fullUrl.includes("?") ? "&" : "?";
-    return `${fullUrl}${sep}page=${p}`;
-  }
-  if (site === "moviesda" && pageMode === "path") return `${basePageUrl}/page/${p}/`;
+  if (mode.kind === "path-letter") return `${basePageUrl}/${p}`;
+  if (mode.kind === "path-page") return `${basePageUrl}/page/${p}/`;
   const sep = fullUrl.includes("?") ? "&" : "?";
-  return `${fullUrl}${sep}${site === "isaidub" ? "get-page" : "page"}=${p}`;
+  return `${fullUrl}${sep}${mode.param}=${p}`;
 }
 
 export async function GET(req: NextRequest) {
@@ -456,10 +435,7 @@ export async function GET(req: NextRequest) {
 
     // Pagination info
     const lastPage = getLastPage(firstHtml, site);
-    const isMoviesdaLetterPage = site === "moviesda" && isMoviesdaLetterPageUrl(url);
-    const isAnimesaltPage = site === "animesalt";
-    const pageMode =
-      site === "moviesda" ? (usesMoviesdaPathPagination(firstHtml) ? "path" : "query") : "query";
+    const pageMode = detectPageMode(firstHtml, site);
     const maxPages =
       site === "isaidub"
         ? Math.min(lastPage, 50)
@@ -467,17 +443,13 @@ export async function GET(req: NextRequest) {
           ? Math.min(lastPage, 20)
           : Math.min(lastPage, 30);
     console.log(`URL: ${fullUrl}`);
-    console.log(`Last page detected: ${lastPage}, page mode: ${pageMode}`);
+    console.log(`Last page detected: ${lastPage}, page mode: ${JSON.stringify(pageMode)}`);
 
     if (maxPages > 1) {
       // Collect all page URLs up front
-      const isIsaidubLetterPage = site === "isaidub" && isIsaidubLetterPageUrl(url);
       const pageUrls: { p: number; url: string }[] = [];
       for (let p = 2; p <= maxPages; p++) {
-        pageUrls.push({
-          p,
-          url: buildPageUrl(p, fullUrl, site, pageMode, isMoviesdaLetterPage, isIsaidubLetterPage, isAnimesaltPage),
-        });
+        pageUrls.push({ p, url: buildPageUrl(p, fullUrl, pageMode) });
       }
       console.log(`Fetching pages 2-${maxPages} (window 6)...`);
 

@@ -301,9 +301,10 @@ async function resolveTree(
     if (depth > MAX_TREE_DEPTH) continue;
 
     fetches++;
+    const fullUrl = url.startsWith("http") ? url : `${siteBase}${url}`;
     let html: string;
     try {
-      html = await fetchHtml(url, siteBase);
+      html = await fetchHtml(fullUrl, siteBase);
     } catch (err) {
       console.log(`tree fetch failed: ${url} (${err})`);
       continue;

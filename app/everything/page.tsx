@@ -144,8 +144,8 @@ const sectionsData: Section[] = [
         links: [
            { name: "prime shows", url: "https://primeshows.uk/", description: "copy of AMAZON prime but fully free", category: "Official" },
          
-         { name: "Moviesda", url: "https://moviezda.co/", description: "watch and download all tamil movies", category: "Official" },
-           { name: "isaidub", url: "https://isaidub.green/", description: "watch and download all english dubbed movies and series", category: "Official" },
+         { name: "Moviesda", url: "https://moviesda38.com/", description: "watch and download all tamil movies", category: "Official" },
+           { name: "isaidub", url: "https://isaidubmovies.com/", description: "watch and download all english dubbed movies and series", category: "Official" },
            { name: "kutty movies", url: "https://kuttymovies1.free/", description: "Download all tamil and english dubbed movies and series at one plce", category: "Official" },
            { name: "tamil blasters", url: "https://tamilblasters.garden/", description: "watch and download all tamil and tamil dubbed movies", category: "Official" },
            { name: "movie rulz", url: "https://movierulz.hair/", description: "watch and download all tamil and english movies and series", category: "Official" },

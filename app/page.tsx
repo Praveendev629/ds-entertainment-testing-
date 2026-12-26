@@ -930,14 +930,21 @@ export default function HomePage() {
                           <div className="p-4 bg-pink-600/10 border border-pink-600/20 rounded-2xl text-center mb-4">
                             <p className="text-xs text-pink-500 font-black uppercase tracking-widest">Server 2 Gateway Bypassed ✓</p>
                           </div>
-                          {details.serverLinks.map((link, i) => (
-                            <a key={i} href={link.url} target="_blank" rel="noopener noreferrer"
-                              className="flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-pink-600/50 rounded-2xl transition-all group">
-                              <span className="font-semibold text-zinc-300 group-hover:text-white text-sm text-left">{link.name}</span>
-                              <div className="w-10 h-10 bg-pink-600/10 rounded-xl flex items-center justify-center group-hover:bg-pink-600 transition-colors shrink-0 ml-2">
-                                <Download className="w-5 h-5 text-pink-600 group-hover:text-white" />
+                          {groupByQuality(details.serverLinks).map(group => (
+                            <div key={group.label} className="space-y-2">
+                              <div className="text-[10px] font-black uppercase tracking-widest text-zinc-600 pl-1">
+                                {group.label === "OTHER" ? "Servers" : group.label}
                               </div>
-                            </a>
+                              {group.links.map((link, i) => (
+                                <a key={i} href={link.url} target="_blank" rel="noopener noreferrer"
+                                  className="flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-pink-600/50 rounded-2xl transition-all group">
+                                  <span className="font-semibold text-zinc-300 group-hover:text-white text-sm text-left">{link.name}</span>
+                                  <div className="w-10 h-10 bg-pink-600/10 rounded-xl flex items-center justify-center group-hover:bg-pink-600 transition-colors shrink-0 ml-2">
+                                    <Download className="w-5 h-5 text-pink-600 group-hover:text-white" />
+                                  </div>
+                                </a>
+                              ))}
+                            </div>
                           ))}
                         </>
                       ) : details.items.length > 0 ? (

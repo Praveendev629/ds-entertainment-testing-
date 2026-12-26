@@ -84,6 +84,31 @@ async function followToVideo(url: string): Promise<string | null> {
 
 /** Extract a video URL from an HTML stream page. */
 function parseVideoFromHtml(html: string): string | null {
+  // Player <source>/<video> tags first: the delivery endpoint (e.g. fastbytes/
+  // isaidub download.php?…&stream=1) often redirects to the real CDN file and
+  // has no .mp4 extension itself, so accept any http(s) src here.
+  const tagPatterns = [
+    /<source[^>]+src=["']([^"']+)["']/gi,
+    /<video[^>]+src=["']([^"']+)["']/gi,
+  ];
+  for (const pattern of tagPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = pattern.exec(html)) !== null) {
+      const u = m[1];
+      if (!/^https?:\/\//i.test(u)) continue;
+      if (/\.(css|js|png|jpe?g|gif|svg|webp|woff2?|ttf)(\?|$)/i.test(u)) continue;
+      if (/google|gstatic|font|acscdn|cloudflareinsights|googletagmanager/i.test(u)) continue;
+      return u;
+    }
+  }
+
+  // Stream delivery endpoints (…?…&stream=1)
+  const streamParamRe = /["'](https?:\/\/[^"']*[?&]stream=1[^"']*)["']/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = streamParamRe.exec(html)) !== null) {
+    if (sm[1]) return sm[1];
+  }
+
   const videoPatterns = [
     /source\s+src=["']([^"']+)["']/gi,
     /video[^>]+src=["']([^"']+)["']/gi,
@@ -107,7 +132,8 @@ function parseVideoFromHtml(html: string): string | null {
           url.includes(".webm") ||
           url.includes(".mkv") ||
           url.includes(".avi") ||
-          url.includes(".mov"))
+          url.includes(".mov") ||
+          /download\.php/i.test(url))
       ) {
         return url;
       }
@@ -233,6 +259,16 @@ async function resolveVideoUrl(streamPageUrl: string): Promise<string | null> {
     const parsed = parseVideoFromHtml(html);
     if (parsed) {
       console.log("Parsed video URL:", parsed);
+      if (/\.(mp4|m3u8|webm|mkv)(\?|$)/i.test(parsed)) {
+        return finalizeUrl(parsed, streamPageUrl);
+      }
+      // Delivery endpoint (e.g. download.php?…&stream=1) → follow to the
+      // actual CDN media file when possible
+      const followedDirect = await followToVideo(parsed);
+      if (followedDirect) {
+        console.log("Parsed candidate followed to:", followedDirect);
+        return finalizeUrl(followedDirect, streamPageUrl);
+      }
       return finalizeUrl(parsed, streamPageUrl);
     }
 
