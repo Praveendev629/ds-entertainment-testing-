@@ -1,23 +1,48 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const maxDuration = 60;
+
 const SITES: Record<string, string> = {
-  moviesda: "https://moviezda.co",
-  isaidub: "https://isaidub.green",
+  moviesda: "https://moviesda38.com",
+  isaidub: "https://isaidubmovies.com",
   animesalt: "https://animesalt.cx",
 };
 
 const HEADERS = {
   "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
   Accept: "text/html,application/xhtml+xml",
 };
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Fetch HTML with up to 3 attempts.
+ * Attempt 0: Next data cache (revalidate 600). Attempts 1-2: no-store.
+ * Rejects non-2xx responses and bodies shorter than 200 chars.
+ * Backoff between attempts: 350 * (attempt + 1) ms.
+ */
 async function fetchHtml(url: string, referer?: string): Promise<string> {
-  const res = await fetch(url, {
-    headers: { ...HEADERS, ...(referer ? { Referer: referer } : {}) },
-    next: { revalidate: 600 },
-  });
-  return res.text();
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { ...HEADERS, ...(referer ? { Referer: referer } : {}) },
+        ...(attempt > 0
+          ? { cache: "no-store" as const }
+          : { next: { revalidate: 600 } }),
+        redirect: "follow",
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      if (!html || html.length < 200) throw new Error(`short body (${html.length})`);
+      return html;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) await sleep(350 * (attempt + 1));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 function extractHrefLinks(
@@ -36,9 +61,24 @@ function extractHrefLinks(
   return links;
 }
 
+function dedupe(links: { name: string; url: string }[]): { name: string; url: string }[] {
+  return links.filter((l, i, self) => i === self.findIndex((x) => x.url === l.url));
+}
+
+/** Wrap onestream-style page URLs in the stream-resolve API. */
+function wrapWatchLinks(links: { name: string; url: string }[]): { name: string; url: string }[] {
+  return links.map((l) =>
+    /onestream\./i.test(l.url)
+      ? { name: l.name, url: `/api/stream-resolve?url=${encodeURIComponent(l.url)}` }
+      : l
+  );
+}
+
 /**
- * Moviesda download chain:
- * /download/slug/ → download.moviespage.xyz/download/file/ID → movies.downloadpage.xyz/download/page/ID → CDN links
+ * Moviesda download chain (verified live on moviesda38.com):
+ * /download/slug/ → download.moviespage.xyz/download/file/ID
+ *   → movies.downloadpage.xyz/download/page/ID
+ *   → download.fastbytes.xyz/download.php (Download) + play.onestream.today/stream/page/ID (Watch)
  */
 async function resolveMoviesdaChain(
   pageUrl: string,
@@ -47,12 +87,10 @@ async function resolveMoviesdaChain(
   serverLinks: { name: string; url: string }[];
   watchLinks: { name: string; url: string }[];
 }> {
-  const fullUrl = pageUrl.startsWith("http")
-    ? pageUrl
-    : `${siteBase}${pageUrl}`;
+  const fullUrl = pageUrl.startsWith("http") ? pageUrl : `${siteBase}${pageUrl}`;
   const html1 = await fetchHtml(fullUrl, siteBase);
 
-  // Step 1: find download.moviespage.xyz link
+  // Step 1: download.moviespage.xyz/download/file/ID
   const step1 = extractHrefLinks(
     html1,
     /href="(https?:\/\/download\.moviespage\.xyz\/download\/file\/\d+)"[^>]*>([^<]+)/gi
@@ -62,7 +100,7 @@ async function resolveMoviesdaChain(
 
   if (step1.length > 0) {
     const html2 = await fetchHtml(step1[0].url, siteBase);
-    // Step 2: find movies.downloadpage.xyz link
+    // Step 2: movies.downloadpage.xyz/download/page/ID
     const step2 = extractHrefLinks(
       html2,
       /href="(https?:\/\/movies\.downloadpage\.xyz\/download\/page\/\d+)"[^>]*>([^<]+)/gi
@@ -76,163 +114,54 @@ async function resolveMoviesdaChain(
     html3 = html1;
   }
 
-  // Extract CDN download links
-  const dlLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/cdn\.[^"]+|https?:\/\/s\d+\.[^"]+\.(?:mp4|mkv)[^"]*)"[^>]*>([^<]+)/gi
+  // Download links: fastbytes download.php, CDN hosts, direct video files
+  const dlLinks = dedupe([
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/(?:download\.fastbytes\.xyz\/[^"]+|cdn\.[^"]+|s\d+\.[^"]+\.(?:mp4|mkv)[^"]*))"[^>]*>([^<]+)/gi
+    ),
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/[^"#]+)"[^>]*>\s*(Download[^<]+)/gi
+    ),
+  ]);
+
+  // Watch links: onestream play pages and other stream/watch/play hosts
+  let watchLinks = dedupe([
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/(?:play|stream|watch|online|video|dub)\.[^"]*onestream[^"]+|https?:\/\/[^"]*(?:stream|watch|play|online|video)[^"]+)"[^>]*>([^<]*(?:Watch|Stream|Play|Online|Video|Now)[^<]*)/gi
+    ),
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/[^"]*\.(?:mp4|m3u8|webm|mkv)[^"]*)"[^>]*>([^<]*)/gi
+    ),
+  ]).filter((l) => !l.url.includes("fastbytes"));
+
+  watchLinks = wrapWatchLinks(watchLinks);
+
+  console.log(
+    `Moviesda chain: ${dlLinks.length} download, ${watchLinks.length} watch (${pageUrl})`
   );
 
-  // Extract watch links - improved patterns to catch more streaming links
-  let watchLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/(?:play|stream|watch|online|video)[^"]+|https?:\/\/[^"]*(?:stream|watch|play|online|video)[^"]+)"[^>]*>([^<]*(?:Watch|Stream|Play|Online|Video|Now)[^<]*)/gi
-  );
-
-  console.log('Moviesda - Initial watch links:', watchLinks.length);
-  watchLinks.forEach((link, i) => {
-    console.log(`  Initial ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  // Additional extraction for direct video streams that might not have proper text
-  const directVideoLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/[^"]*\.(?:mp4|m3u8|webm|mkv)[^"]*)"[^>]*>/gi
-  );
-
-  // Specific pattern for moviesda streaming sites - handle actual flow pattern
-  const moviesdaStreamLinks2 = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/(?:download\.moviespage\.xyz\/download\/file\/\d+|movies\.downloadpage\.xyz\/download\/file\/\d+|stream\.onestream\.today\/stream\/page\/\d+))"[^>]*>([^<]*(?:Watch|Stream|Play|Online|Video|Now)[^<]*)/gi
-  );
-
-  console.log('Moviesda - Stream links found:', moviesdaStreamLinks2.length);
-  moviesdaStreamLinks2.forEach((link, i) => {
-    console.log(`  Stream ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  // Also try to catch any onestream variations from moviesda
-  const onestreamVariations = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/(?:download\.moviespage\.xyz\/download\/file\/\d+|movies\.downloadpage\.xyz\/download\/file\/\d+))"[^>]*>([^<]*(?:Watch|Stream|Play|Online|Video|Now)[^<]*)/gi
-  );
-
-  console.log('Moviesda - Onestream variations found:', onestreamVariations.length);
-  onestreamVariations.forEach((link, i) => {
-    console.log(`  Variation ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  // Resolve moviesda streaming links to stream-resolve URLs
-  const resolvedMoviesdaLinks = [];
-  for (const link of moviesdaStreamLinks2) {
-    try {
-      console.log(`Resolving Moviesda link: ${link.name} -> ${link.url}`);
-      
-      // For onestream links, use stream-resolve API
-      if (link.url.includes('onestream.today')) {
-        console.log(`  -> Direct onestream link, using stream-resolve`);
-        resolvedMoviesdaLinks.push({
-          name: link.name,
-          url: `/api/stream-resolve?url=${encodeURIComponent(link.url)}`
-        });
-      } else if (link.url.includes('download.moviespage.xyz') || link.url.includes('movies.downloadpage.xyz')) {
-        // For moviesda streaming pages, convert to stream page URL
-        const fileId = link.url.match(/\/file\/(\d+)/)?.[1] || link.url.match(/\/download\/(\d+)/)?.[1];
-        console.log(`  -> Moviesda download link, extracted file ID: ${fileId}`);
-        if (fileId) {
-          const streamUrl = `https://stream.onestream.today/stream/page/${fileId}`;
-          console.log(`  -> Converted to stream URL: ${streamUrl}`);
-          resolvedMoviesdaLinks.push({
-            name: link.name,
-            url: `/api/stream-resolve?url=${encodeURIComponent(streamUrl)}`
-          });
-        } else {
-          console.log(`  -> Could not extract file ID, using original URL`);
-          resolvedMoviesdaLinks.push(link);
-        }
-      } else {
-        console.log(`  -> Other link type, using as-is`);
-        // For other links, use as-is
-        resolvedMoviesdaLinks.push(link);
-      }
-    } catch (error) {
-      console.error('Error resolving moviesda link:', error);
-    }
-  }
-
-  // Also resolve onestream variations
-  for (const link of onestreamVariations) {
-    try {
-      if (link.url.includes('onestream.today')) {
-        resolvedMoviesdaLinks.push({
-          name: link.name,
-          url: `/api/stream-resolve?url=${encodeURIComponent(link.url)}`
-        });
-      } else if (link.url.includes('download.moviespage.xyz') || link.url.includes('movies.downloadpage.xyz')) {
-        // For moviesda streaming pages, convert to stream page URL
-        const fileId = link.url.match(/\/file\/(\d+)/)?.[1] || link.url.match(/\/download\/(\d+)/)?.[1];
-        if (fileId) {
-          const streamUrl = `https://stream.onestream.today/stream/page/${fileId}`;
-          resolvedMoviesdaLinks.push({
-            name: link.name,
-            url: `/api/stream-resolve?url=${encodeURIComponent(streamUrl)}`
-          });
-        } else {
-          resolvedMoviesdaLinks.push(link);
-        }
-      } else {
-        resolvedMoviesdaLinks.push(link);
-      }
-    } catch (error) {
-      console.error('Error resolving onestream variation:', error);
-    }
-  }
-
-  // Additional extraction for streaming domains
-  const streamingLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/(?:[^"]*\.?stream[^"]*|[^"]*\.?play[^"]*|[^"]*\.?watch[^"]*|dub[^"]*|video[^"]*)[^"]+)"[^>]*>/gi
-  );
-
-  // Merge all watch links, removing duplicates
-  const allWatchLinks = [...watchLinks, ...resolvedMoviesdaLinks, ...onestreamVariations, ...directVideoLinks, ...streamingLinks];
-  watchLinks = allWatchLinks.filter((link, index, self) => 
-    index === self.findIndex((l) => l.url === link.url)
-  );
-
-  // Debug logging for watch links
-  console.log('Moviesda - Found watch links:', watchLinks.length);
-  watchLinks.forEach((link, i) => {
-    console.log(`  ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  // Comprehensive fallback: grab all streaming links with multiple patterns
-  if (dlLinks.length === 0) {
+  if (dlLinks.length === 0 && watchLinks.length === 0) {
+    // Fallback: classify every link on the final page
     const allLinks = extractHrefLinks(
       html3,
-      /href="(https?:\/\/[^"#]+)"[^>]*>\s*((?:Download|Watch|Stream|Play|Online|Video|Now)[^<]+)/gi
+      /href="(https?:\/\/[^"#]+)"[^>]*>\s*([^<]+)/gi
     );
-    
-    // Filter for download links
-    const dl = allLinks.filter((l) => l.name.toLowerCase().includes("download"));
-    
-    // Comprehensive filter for watch links - catch any possible streaming link
-    const wl = allLinks.filter((l) => {
-      const name = l.name.toLowerCase();
-      const url = l.url.toLowerCase();
-      return name.includes("watch") || 
-             name.includes("stream") || 
-             name.includes("play") || 
-             name.includes("online") ||
-             name.includes("video") ||
-             url.includes("stream") ||
-             url.includes("play") ||
-             url.includes("watch") ||
-             url.includes("video") ||
-             url.includes("onestream") ||
-             url.includes("moviespage") ||
-             url.includes("downloadpage");
-    });
-    
+    const dl = allLinks.filter(
+      (l) =>
+        /download\.php|fastbytes|cdn\.|dubshare|\.mp4|\.mkv/i.test(l.url) ||
+        /^download/i.test(l.name)
+    );
+    const wl = wrapWatchLinks(
+      allLinks.filter(
+        (l) =>
+          /onestream|stream|watch|play|online/i.test(l.url) ||
+          /watch|stream|play|online/i.test(l.name)
+      )
+    );
     return { serverLinks: dl, watchLinks: wl };
   }
 
@@ -240,8 +169,10 @@ async function resolveMoviesdaChain(
 }
 
 /**
- * Isaidub download chain:
- * /download/page/ID/ → dubpage.xyz/download/view/ID → dubmv.top/download/file/ID → CDN links
+ * Isaidub download chain (verified live on isaidubmovies.com):
+ * /download/page/ID/ → dubpage.xyz/download/view/ID
+ *   → dubmv.xyz/download/file/ID
+ *   → download.isaidub.dad/download.php?url=…dubshare… (Download) + dub.onestream.today/stream/video/ID (Watch)
  */
 async function resolveIsaidubChain(
   pageUrl: string,
@@ -250,12 +181,10 @@ async function resolveIsaidubChain(
   serverLinks: { name: string; url: string }[];
   watchLinks: { name: string; url: string }[];
 }> {
-  const fullUrl = pageUrl.startsWith("http")
-    ? pageUrl
-    : `${siteBase}${pageUrl}`;
+  const fullUrl = pageUrl.startsWith("http") ? pageUrl : `${siteBase}${pageUrl}`;
   const html1 = await fetchHtml(fullUrl, siteBase);
 
-  // Step 1: dubpage.xyz
+  // Step 1: dubpage.xyz/download/view/ID
   const step1 = extractHrefLinks(
     html1,
     /href="(https?:\/\/dubpage\.xyz\/download\/view\/\d+)"[^>]*>([^<]+)/gi
@@ -264,10 +193,10 @@ async function resolveIsaidubChain(
   let html3 = "";
   if (step1.length > 0) {
     const html2 = await fetchHtml(step1[0].url, siteBase);
-    // Step 2: dubmv.top
+    // Step 2: dubmv.xyz (and legacy dubmv.top)/download/file/ID
     const step2 = extractHrefLinks(
       html2,
-      /href="(https?:\/\/dubmv\.top\/download\/file\/\d+)"[^>]*>([^<]+)/gi
+      /href="(https?:\/\/dubmv\.(?:xyz|top)\/download\/file\/\d+)"[^>]*>([^<]+)/gi
     );
     if (step2.length > 0) {
       html3 = await fetchHtml(step2[0].url, step1[0].url);
@@ -278,87 +207,151 @@ async function resolveIsaidubChain(
     html3 = html1;
   }
 
-  // Extract CDN download links (dubshare)
-  const dlLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/s\d+\.dubshare\.[^"]+)"[^>]*>(Download[^<]+)/gi
+  // Download links: isaidub.dad download.php, dubshare CDN, direct video files
+  const dlLinks = dedupe([
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/(?:download\.isaidub\.dad\/[^"]+|s\d+\.[^"]*dubshare[^"]*|cdn\.[^"]+|[^"]+\.(?:mp4|mkv)[^"]*))"[^>]*>([^<]+)/gi
+    ),
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/[^"#]+)"[^>]*>\s*(Download[^<]+)/gi
+    ),
+  ]);
+
+  // Watch links: dub.onestream.today and other stream/watch/play hosts
+  let watchLinks = dedupe([
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/(?:dub|play|stream|watch|online|video)\.[^"]*onestream[^"]+|https?:\/\/[^"]*(?:stream|watch|play|online|video)[^"]+)"[^>]*>([^<]*(?:Watch|Stream|Play|Online|Video|Now)[^<]*)/gi
+    ),
+    ...extractHrefLinks(
+      html3,
+      /href="(https?:\/\/[^"]*\.(?:mp4|m3u8|webm|mkv)[^"]*)"[^>]*>([^<]*)/gi
+    ),
+  ]).filter((l) => !/download\.php|dubshare/i.test(l.url));
+
+  watchLinks = wrapWatchLinks(watchLinks);
+
+  console.log(
+    `Isaidub chain: ${dlLinks.length} download, ${watchLinks.length} watch (${pageUrl})`
   );
 
-  // Extract watch links - improved patterns to catch more streaming links
-  let watchLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/(?:dub\.[^"]*stream|stream|watch|play|online|video)[^"]+|https?:\/\/[^"]*(?:stream|watch|play|online|video)[^"]+)"[^>]*>([^<]*(?:Watch|Stream|Play|Online|Video|Now)[^<]*)/gi
-  );
-
-  console.log('Isaidub - Initial watch links:', watchLinks.length);
-  watchLinks.forEach((link, i) => {
-    console.log(`  Initial ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  // Specific pattern for onestream.today links found in isaidub
-  const onestreamLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/dub\.onestream\.today\/stream\/video\/\d+)"[^>]*>(Watch[^<]+)/gi
-  );
-
-  console.log('Isaidub - Onestream links found:', onestreamLinks.length);
-  onestreamLinks.forEach((link, i) => {
-    console.log(`  Onestream ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  // Resolve onestream links to actual video URLs
-  const resolvedOnestreamLinks = [];
-  for (const link of onestreamLinks) {
-    try {
-      // For now, just pass the onestream URL - the frontend will resolve it
-      // This avoiDS making the details API too slow
-      resolvedOnestreamLinks.push({
-        name: link.name,
-        url: `/api/stream-resolve?url=${encodeURIComponent(link.url)}`
-      });
-    } catch (error) {
-      console.error('Error resolving onestream link:', error);
-    }
-  }
-
-  // Additional extraction for direct video streams that might not have proper text
-  const directVideoLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/[^"]*\.(?:mp4|m3u8|webm|mkv)[^"]*)"[^>]*>/gi
-  );
-
-  // Additional extraction for streaming domains (specific to isaidub)
-  const streamingLinks = extractHrefLinks(
-    html3,
-    /href="(https?:\/\/(?:[^"]*\.?stream[^"]*|[^"]*\.?play[^"]*|[^"]*\.?watch[^"]*|dub[^"]*|video[^"]*|dubshare[^"]*)[^"]+)"[^>]*>/gi
-  );
-
-  // Merge all watch links, removing duplicates
-  const allWatchLinks = [...watchLinks, ...resolvedOnestreamLinks, ...directVideoLinks, ...streamingLinks];
-  watchLinks = allWatchLinks.filter((link, index, self) => 
-    index === self.findIndex((l) => l.url === link.url)
-  );
-
-  // Debug logging for watch links
-  console.log('Isaidub - Found watch links:', watchLinks.length);
-  watchLinks.forEach((link, i) => {
-    console.log(`  ${i + 1}. ${link.name}: ${link.url}`);
-  });
-
-  if (dlLinks.length === 0) {
+  if (dlLinks.length === 0 && watchLinks.length === 0) {
     const allLinks = extractHrefLinks(
       html3,
-      /href="(https?:\/\/[^"#]+)"[^>]*>\s*((?:Download|Watch|Stream|Play|Online|Video|Now)[^<]+)/gi
+      /href="(https?:\/\/[^"#]+)"[^>]*>\s*([^<]+)/gi
     );
-    const dl = allLinks.filter((l) => l.name.toLowerCase().includes("download"));
-    const wl = allLinks.filter((l) => l.name.toLowerCase().includes("watch") || 
-                                   l.name.toLowerCase().includes("stream") || 
-                                   l.name.toLowerCase().includes("play") || 
-                                   l.name.toLowerCase().includes("online"));
+    const dl = allLinks.filter(
+      (l) =>
+        /download\.php|isaidub\.dad|dubshare|cdn\.|\.mp4|\.mkv/i.test(l.url) ||
+        /^download/i.test(l.name)
+    );
+    const wl = wrapWatchLinks(
+      allLinks.filter(
+        (l) =>
+          /onestream|stream|watch|play|online/i.test(l.url) ||
+          /watch|stream|play|online/i.test(l.name)
+      )
+    );
     return { serverLinks: dl, watchLinks: wl };
   }
 
   return { serverLinks: dlLinks, watchLinks };
+}
+
+type SubLink = { name: string; url: string };
+
+function isDownloadUrl(url: string, site: string): boolean {
+  if (site === "moviesda") return /^\/download\//.test(url) || /^https?:\/\/[^/]+\/download\//.test(url);
+  if (site === "isaidub") return /^\/download\/page\//.test(url) || /^https?:\/\/[^/]+\/download\/page\//.test(url);
+  return false;
+}
+
+/**
+ * Walk a movie page tree to find download pages automatically.
+ * MAX_TREE_DEPTH = 3, BRANCH = 4 children per node, FETCHES = 16 page fetches max.
+ * Download pages are then resolved through the site's download chain.
+ */
+async function resolveTree(
+  startUrl: string,
+  site: string,
+  siteBase: string
+): Promise<{
+  items: SubLink[];
+  serverLinks: SubLink[];
+  watchLinks: SubLink[];
+}> {
+  const MAX_TREE_DEPTH = 3;
+  const BRANCH = 4;
+  const FETCHES = 16;
+
+  const items: SubLink[] = [];
+  const seen = new Set<string>();
+  const downloads = new Map<string, string>(); // download url -> context label
+  const queue: { url: string; depth: number; context: string }[] = [
+    { url: startUrl, depth: 0, context: "" },
+  ];
+  let fetches = 0;
+
+  while (queue.length > 0 && fetches < FETCHES) {
+    const { url, depth, context } = queue.shift()!;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    if (depth > MAX_TREE_DEPTH) continue;
+
+    fetches++;
+    let html: string;
+    try {
+      html = await fetchHtml(url, siteBase);
+    } catch (err) {
+      console.log(`tree fetch failed: ${url} (${err})`);
+      continue;
+    }
+
+    const sub = extractSubItems(html, url, site);
+    if (depth === 0) items.push(...sub);
+
+    for (const it of sub.slice(0, BRANCH)) {
+      if (isDownloadUrl(it.url, site)) {
+        const label = context ? `${context} — ${it.name}` : it.name;
+        if (!downloads.has(it.url)) downloads.set(it.url, label);
+      } else if (depth + 1 <= MAX_TREE_DEPTH && !seen.has(it.url)) {
+        queue.push({ url: it.url, depth: depth + 1, context: it.name });
+      }
+    }
+  }
+
+  console.log(
+    `resolveTree(${startUrl}): ${fetches} fetches, ${downloads.size} download pages`
+  );
+
+  // Resolve every download page through the chain (bounded by what we found)
+  const serverLinks: SubLink[] = [];
+  const watchLinks: SubLink[] = [];
+  const chainJobs = [...downloads.entries()].map(async ([dlUrl, label]) => {
+    try {
+      const resolved =
+        site === "moviesda"
+          ? await resolveMoviesdaChain(dlUrl, siteBase)
+          : await resolveIsaidubChain(dlUrl, siteBase);
+      for (const l of resolved.serverLinks) {
+        serverLinks.push({ name: `${label} — ${l.name}`, url: l.url });
+      }
+      for (const l of resolved.watchLinks) {
+        watchLinks.push({ name: `${label} — ${l.name}`, url: l.url });
+      }
+    } catch (e) {
+      console.error("chain resolve error", dlUrl, e);
+    }
+  });
+  await Promise.all(chainJobs);
+
+  return {
+    items,
+    serverLinks: dedupe(serverLinks),
+    watchLinks: dedupe(watchLinks),
+  };
 }
 
 /**
@@ -380,30 +373,28 @@ function extractSubItems(
       .replace(/<footer[\s\S]*?<\/footer>/gi, "")
       .replace(/<nav[\s\S]*?<\/nav>/gi, "");
 
-    // Try to find episode links or anime detail links
     const episodeRe =
       /<a[^>]+href="([^"]*(?:episode|ep|watch|anime)[^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
     let m: RegExpExecArray | null;
     while ((m = episodeRe.exec(cleanHtml)) !== null) {
       const href = m[1];
       const text = m[2].replace(/<[^>]*>/g, "").trim();
-      
+
       if (!text || text.length < 2) continue;
       if (text.match(/^(home|login|register|search|menu)/i)) continue;
       if (href.includes(".jpg") || href.includes(".png")) continue;
-      
+
       if (!items.find((i) => i.url === href)) {
         items.push({ name: text, url: href });
       }
     }
 
-    // Fallback: get all internal anime-related links
     if (items.length === 0) {
       const allLinkRe = /<a[^>]+href="(\/[^"?#]+)"[^>]*>([^<]+)<\/a>/gi;
       while ((m = allLinkRe.exec(cleanHtml)) !== null) {
         const href = m[1];
         const text = m[2].trim();
-        
+
         if (!text || text.length < 2) continue;
         if (href.match(/(anime|episode|watch)/i)) {
           if (!items.find((i) => i.url === href)) {
@@ -423,7 +414,7 @@ function extractSubItems(
     .replace(/<footer[\s\S]*?<\/footer>/gi, "")
     .replace(/<div[^>]*class="[^"]*Tag[^"]*"[^>]*>[\s\S]*?<\/div>/gi, "");
 
-  // Method 1: .coral class links (these are the file/download item links on moviesda/isaidub)
+  // Method 1: .coral class links (file/download item links on moviesda/isaidub)
   const coralRe =
     /<a[^>]+href="(\/[^"?#]+)"[^>]*class="coral"[^>]*>\s*(?:<strong>)?([^<]+)(?:<\/strong>)?\s*<\/a>/gi;
   let m: RegExpExecArray | null;
@@ -436,25 +427,23 @@ function extractSubItems(
 
   if (items.length > 0) return items;
 
-  // Method 2: internal links that are sub-pages (have movie/quality context)
-  // Only pick links that are clearly sub-pages of the current movie
+  // Method 2: internal sub-page links
   // Current page: /kumbaari-2024-tamil-movie/
   // Sub-pages: /kumbaari-original-movie/, /kumbaari-720p-hd-movie/, /download/xxx/
-  const allLinkRe =
-    /<a[^>]+href="(\/[^"?#]+)"[^>]*>([^<]+)<\/a>/gi;
+  const allLinkRe = /<a[^>]+href="(\/[^"?#]+)"[^>]*>([^<]+)<\/a>/gi;
 
-  // Skip links text patterns
   const skipTexts = new Set([
     "Home", "Contact Us", "DMCA", "Download Now", "Go to Home",
     "SMS", "Facebook", "Twitter", "Whatsapp", "Telegram Channel",
-    "Facebook Fan Page", "Telegram Update Page",
+    "Facebook Fan Page", "Telegram Update Page", "Privacy Policy",
+    "Terms of Service", "isaiDub Home", "Moviesda Home",
     "A","B","C","D","E","F","G","H","I","J","K","L","M",
     "N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
   ]);
 
-  // Skip URL patterns
+  // Skip category / collection / letter-index URLs
   const skipUrlRe =
-    /^\/(?:tamil-\d{4}-movies|tamil-dubbed|tamilrockers|tamil-hd|tamil-web-series|tamil-movies-collection|moviesda-tamil|tamil-atoz|tamil-yearly|tamil-single|latest-updates|home\.php|movies\/[a-z]\/)[\/?]/;
+    /^\/(?:tamil-[\w-]+|movie\/tamil-[\w-]+|moviesda-tamil[\w-]*|tamilrockers[\w-]*|latest-updates|home\.php|page\/)[\/?]/;
 
   while ((m = allLinkRe.exec(cleanHtml)) !== null) {
     const href = m[1];
@@ -462,9 +451,11 @@ function extractSubItems(
 
     if (!text || text.length < 2) continue;
     if (skipTexts.has(text)) continue;
-    if (/^\d+$/.test(text) || /^»|«$/.test(text)) continue;
+    if (/^\d+$/.test(text) || /^[»«]+$/.test(text)) continue;
     if (skipUrlRe.test(href)) continue;
     if (href === pageUrl || href === "/") continue;
+    // Letter-index links like /tamil-movies/a/ or /tamil-atoz-dubbed-movies/a
+    if (/^\/[^/]+\/[a-z]\/?$/i.test(href) && !href.startsWith("/movie/")) continue;
 
     if (!items.find((i) => i.url === href)) {
       items.push({ name: text, url: href });
@@ -483,7 +474,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ items: [], serverLinks: [], watchLinks: [] });
 
   try {
-    // Detect if this is a download trigger page
+    // Direct download trigger pages → resolve chain immediately
     const isMoviesdaDownload =
       site === "moviesda" && /^\/download\//.test(urlParam);
     const isIsaidubDownload =
@@ -499,70 +490,16 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ items: [], ...result });
     }
 
-    // Scrape the page for sub-items
-    const fullUrl = urlParam.startsWith("http")
-      ? urlParam
-      : `${siteBase}${urlParam}`;
-    const html = await fetchHtml(fullUrl, siteBase);
+    // Walk the page tree (depth ≤ 3, branch ≤ 4, fetches ≤ 16) and
+    // auto-resolve every download page found for watch + download links.
+    const fullUrl = urlParam.startsWith("http") ? urlParam : `${siteBase}${urlParam}`;
+    const tree = await resolveTree(fullUrl, site, siteBase);
 
-    const items = extractSubItems(html, urlParam, site);
-
-    // If items contain download page links, auto-resolve them all
-    const downloadItems = items.filter(
-      (i) =>
-        (site === "moviesda" && /^\/download\//.test(i.url)) ||
-        (site === "isaidub" && /^\/download\/page\//.test(i.url))
-    );
-
-    if (downloadItems.length > 0) {
-      const allServerLinks: { name: string; url: string }[] = [];
-      const allWatchLinks: { name: string; url: string }[] = [];
-
-      await Promise.all(
-        downloadItems.map(async (item) => {
-          try {
-            let resolved: {
-              serverLinks: { name: string; url: string }[];
-              watchLinks: { name: string; url: string }[];
-            };
-            if (site === "moviesda") {
-              resolved = await resolveMoviesdaChain(item.url, siteBase);
-            } else {
-              resolved = await resolveIsaidubChain(item.url, siteBase);
-            }
-            // Tag each link with the file name for clarity
-            for (const l of resolved.serverLinks) {
-              allServerLinks.push({
-                name: `${item.name} — ${l.name}`,
-                url: l.url,
-              });
-            }
-            for (const l of resolved.watchLinks) {
-              allWatchLinks.push({
-                name: `${item.name} — ${l.name}`,
-                url: l.url,
-              });
-            }
-          } catch (e) {
-            console.error("resolve error", e);
-          }
-        })
-      );
-
-      if (allServerLinks.length > 0 || allWatchLinks.length > 0) {
-        return NextResponse.json({
-          items: items.filter(
-            (i) =>
-              !(site === "moviesda" && /^\/download\//.test(i.url)) &&
-              !(site === "isaidub" && /^\/download\/page\//.test(i.url))
-          ),
-          serverLinks: allServerLinks,
-          watchLinks: allWatchLinks,
-        });
-      }
-    }
-
-    return NextResponse.json({ items, serverLinks: [], watchLinks: [] });
+    return NextResponse.json({
+      items: tree.items,
+      serverLinks: tree.serverLinks,
+      watchLinks: tree.watchLinks,
+    });
   } catch (err) {
     console.error("Details error:", err);
     return NextResponse.json({ items: [], serverLinks: [], watchLinks: [] });

@@ -2,53 +2,58 @@ import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
   const videoUrl = req.nextUrl.searchParams.get("url");
-  
-  console.log('Proxy request for URL:', videoUrl);
-  
+
+  console.log("Proxy request for URL:", videoUrl);
+
   if (!videoUrl) {
     return NextResponse.json({ error: "URL parameter is required" }, { status: 400 });
   }
 
   try {
-    // Fetch the video stream with proper headers
-    console.log('Fetching video from:', videoUrl);
-    
-    // Special handling for onestream.today URLs
+    // Referer by host: default to the video URL's own origin
+    const referer = new URL(videoUrl).origin;
     const headers = new Headers({
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      "Referer": new URL(videoUrl).origin,
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+      "Referer": referer,
       "Accept": "*/*",
       "Accept-Encoding": "gzip, deflate, br",
       "Connection": "keep-alive",
     });
-    
-    // Add specific headers for onestream.today
-    if (videoUrl.includes('onestream.today')) {
-      headers.set("Referer", "https://dubmv.top/");
-      headers.set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8");
+
+    // onestream.today hosts expect a player-site referer
+    if (/onestream\./i.test(videoUrl)) {
+      headers.set("Referer", "https://dubmv.xyz/");
+      headers.set(
+        "Accept",
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"
+      );
       headers.set("Accept-Language", "en-US,en;q=0.5");
       headers.set("Upgrade-Insecure-Requests", "1");
     }
-    
+
+    // Forward the client's Range header so seeking works end-to-end
+    const range = req.headers.get("range");
+    if (range) {
+      headers.set("Range", range);
+    }
+
     const response = await fetch(videoUrl, {
       headers,
-      redirect: 'follow' // Follow redirects
+      redirect: "follow",
     });
 
-    console.log('Response status:', response.status);
-    console.log('Response headers:', Object.fromEntries(response.headers.entries()));
+    console.log("Response status:", response.status);
 
-    if (!response.ok) {
+    if (!response.ok && response.status !== 206) {
       throw new Error(`Failed to fetch video: ${response.status}`);
     }
 
-    // Get content type from response or default to video/mp4
     const contentType = response.headers.get("content-type") || "video/mp4";
-    
-    // Get content length if available
     const contentLength = response.headers.get("content-length");
+    const upstreamContentRange = response.headers.get("content-range");
+    const upstreamAcceptRanges = response.headers.get("accept-ranges");
 
-    // Create headers for the proxy response
     const responseHeaders = new Headers({
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
@@ -57,26 +62,18 @@ export async function GET(req: NextRequest) {
       "Cache-Control": "public, max-age=3600",
     });
 
-    if (contentLength) {
-      responseHeaders.set("Content-Length", contentLength);
-    }
+    if (contentLength) responseHeaders.set("Content-Length", contentLength);
+    if (upstreamContentRange) responseHeaders.set("Content-Range", upstreamContentRange);
+    if (upstreamAcceptRanges) responseHeaders.set("Accept-Ranges", upstreamAcceptRanges);
 
-    // Handle range requests for video streaming
-    const range = req.headers.get("range");
-    if (range && response.headers.get("accept-ranges") === "bytes") {
-      responseHeaders.set("Accept-Ranges", "bytes");
-      responseHeaders.set("Content-Range", response.headers.get("content-range") || `bytes 0-${(contentLength ? parseInt(contentLength) - 1 : '*')}/${contentLength || '*'}`);
-      return new NextResponse(response.body, {
-        status: 206, // Partial Content
-        headers: responseHeaders,
-      });
-    }
+    // Accept 206 (partial) responses from upstream when we asked for a range
+    const isPartial = response.status === 206;
+    if (isPartial) responseHeaders.set("Accept-Ranges", "bytes");
 
     return new NextResponse(response.body, {
-      status: 200,
+      status: isPartial ? 206 : 200,
       headers: responseHeaders,
     });
-
   } catch (error) {
     console.error("Proxy error:", error);
     return NextResponse.json(

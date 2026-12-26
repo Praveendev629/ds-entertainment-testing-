@@ -50,9 +50,41 @@ function needsProxy(url: string): boolean {
     /isaidub/i,
     /downloadpage\.xyz/i,
     /moviespage\.xyz/i,
+    /fastbytes\.xyz/i,
+    /download\.php/i,
   ];
   
   return needsProxyPatterns.some(pattern => pattern.test(url));
+}
+
+// ── Quality grouping ────────────────────────────────────────────────────────
+// Extract a quality label from a link name, e.g. "Kumbaari (720p HD) — …" → "720P"
+function qualityOf(name: string): string {
+  const m = name.match(/\b(2160p|1080p|720p|480p|360p|240p|4k)\b/i);
+  if (m) return m[1].toUpperCase();
+  if (/\boriginal\b/i.test(name)) return "ORIGINAL";
+  if (/\bhd\b/i.test(name)) return "HD";
+  return "OTHER";
+}
+
+const QUALITY_ORDER = [
+  "2160P", "4K", "1080P", "720P", "480P", "360P", "240P", "ORIGINAL", "HD", "OTHER",
+];
+
+function groupByQuality(links: LinkItem[]): { label: string; links: LinkItem[] }[] {
+  const map = new Map<string, LinkItem[]>();
+  for (const l of links) {
+    const q = qualityOf(l.name);
+    if (!map.has(q)) map.set(q, []);
+    map.get(q)!.push(l);
+  }
+  return [...map.entries()]
+    .map(([label, groupLinks]) => ({ label, links: groupLinks }))
+    .sort(
+      (a, b) =>
+        (QUALITY_ORDER.indexOf(a.label) + 1 || 99) -
+        (QUALITY_ORDER.indexOf(b.label) + 1 || 99)
+    );
 }
 
 // ── Poster cache ───────────────────────────────────────────────────────────
@@ -826,26 +858,20 @@ export default function HomePage() {
                 ) : details ? (
                   <div className="space-y-6">
 
-                    {/* Watch Online Links */}
+                    {/* Watch Online Links — grouped by quality */}
                     {details.watchLinks && details.watchLinks.length > 0 && (
-                      <div className="space-y-3">
+                      <div className="space-y-4">
                         <div className="flex items-center gap-2 mb-4">
                           <Play className="w-4 h-4 text-pink-600" />
                           <span className="text-xs font-black uppercase tracking-widest text-zinc-500">Watch Online</span>
                         </div>
-                        <div className="grid grid-cols-1 gap-2">
-                          {details.watchLinks.filter((link, index) => {
-                              // Filter out duplicate "Server 1" - only keep the second occurrence
-                              const linkName = link.name.toLowerCase();
-                              if (linkName.includes('server 1')) {
-                                // Check if this is the first occurrence of "server 1"
-                                const previousServer1Count = details.watchLinks.slice(0, index).filter(prevLink => 
-                                  prevLink.name.toLowerCase().includes('server 1')
-                                ).length;
-                                return previousServer1Count > 0; // Only show if there was a previous server 1
-                              }
-                              return true;
-                            }).map((link, i) => (
+                        {groupByQuality(details.watchLinks).map(group => (
+                          <div key={group.label} className="space-y-2">
+                            <div className="text-[10px] font-black uppercase tracking-widest text-zinc-600 pl-1">
+                              {group.label === "OTHER" ? "Servers" : group.label}
+                            </div>
+                            <div className="grid grid-cols-1 gap-2">
+                              {group.links.map((link, i) => (
                             <button key={i}
                               onClick={async () => {
                               try {
@@ -885,8 +911,10 @@ export default function HomePage() {
                               </div>
                               <ChevronRight className="w-4 h-4 text-pink-600/50 group-hover:text-pink-600 transition-transform group-hover:translate-x-1 shrink-0" />
                             </button>
-                          ))}
-                        </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
                         <div className="h-px bg-white/5 my-4" />
                       </div>
                     )}
