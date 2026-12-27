@@ -71,22 +71,6 @@ const QUALITY_ORDER = [
   "2160P", "4K", "1080P", "720P", "480P", "360P", "240P", "ORIGINAL", "HD", "OTHER",
 ];
 
-function groupByQuality(links: LinkItem[]): { label: string; links: LinkItem[] }[] {
-  const map = new Map<string, LinkItem[]>();
-  for (const l of links) {
-    const q = qualityOf(l.name);
-    if (!map.has(q)) map.set(q, []);
-    map.get(q)!.push(l);
-  }
-  return [...map.entries()]
-    .map(([label, groupLinks]) => ({ label, links: groupLinks }))
-    .sort(
-      (a, b) =>
-        (QUALITY_ORDER.indexOf(a.label) + 1 || 99) -
-        (QUALITY_ORDER.indexOf(b.label) + 1 || 99)
-    );
-}
-
 // ── Poster cache ───────────────────────────────────────────────────────────
 const posterCache = new Map<string, string | null>();
 
@@ -354,6 +338,7 @@ export default function HomePage() {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [subSearch, setSubSearch] = useState("");
   const [watching, setWatching] = useState<WatchState | null>(null);
+  const [openQuality, setOpenQuality] = useState<string | null>(null);
   
   // Bottom navigation state
   const [activeNav, setActiveNav] = useState("home");
@@ -451,6 +436,7 @@ export default function HomePage() {
     setDetails(null);
     setSubSearch("");
     setWatching(null);
+    setOpenQuality(null);
     const crumbs = newBreadcrumb ?? [{ name, url }];
     setBreadcrumb(crumbs);
     try {
@@ -476,7 +462,7 @@ export default function HomePage() {
 
   const closeModal = useCallback(() => {
     setModalOpen(false); setDetails(null); setWatching(null);
-    setBreadcrumb([]); setSubSearch("");
+    setBreadcrumb([]); setSubSearch(""); setOpenQuality(null);
   }, []);
 
   const filteredCategories = useMemo(
@@ -487,6 +473,28 @@ export default function HomePage() {
     () => movies.filter((m) => m.title.toLowerCase().includes(search.toLowerCase())),
     [movies, search]
   );
+
+  // Merge watch + download links into one dropdown group per quality
+  const qualityGroups = useMemo(() => {
+    if (!details) return [];
+    type Group = { label: string; watch: LinkItem[]; download: LinkItem[] };
+    const map = new Map<string, Group>();
+    const ensure = (q: string): Group => {
+      let g = map.get(q);
+      if (!g) {
+        g = { label: q, watch: [], download: [] };
+        map.set(q, g);
+      }
+      return g;
+    };
+    for (const l of details.watchLinks || []) ensure(qualityOf(l.name)).watch.push(l);
+    for (const l of details.serverLinks || []) ensure(qualityOf(l.name)).download.push(l);
+    return [...map.values()].sort(
+      (a, b) =>
+        (QUALITY_ORDER.indexOf(a.label) + 1 || 99) -
+        (QUALITY_ORDER.indexOf(b.label) + 1 || 99)
+    );
+  }, [details]);
 
   // Detect if category is a "collection" type (shows sub-categories, not movie cards)
   const isLetterCollection = useMemo(() => {
@@ -856,129 +864,140 @@ export default function HomePage() {
                     <p className="text-sm text-zinc-400">Extracting direct links...</p>
                   </div>
                 ) : details ? (
-                  <div className="space-y-6">
+                  <div className="space-y-4">
 
-                    {/* Watch Online Links — grouped by quality */}
-                    {details.watchLinks && details.watchLinks.length > 0 && (
-                      <div className="space-y-4">
-                        <div className="flex items-center gap-2 mb-4">
-                          <Play className="w-4 h-4 text-pink-600" />
-                          <span className="text-xs font-black uppercase tracking-widest text-zinc-500">Watch Online</span>
-                        </div>
-                        {groupByQuality(details.watchLinks).map(group => (
-                          <div key={group.label} className="space-y-2">
-                            <div className="text-[10px] font-black uppercase tracking-widest text-zinc-600 pl-1">
-                              {group.label === "OTHER" ? "Servers" : group.label}
-                            </div>
-                            <div className="grid grid-cols-1 gap-2">
-                              {group.links.map((link, i) => (
-                            <button key={i}
-                              onClick={async () => {
-                              try {
-                                let finalUrl = link.url;
-                                
-                                // If this is a stream-resolve URL, resolve it first
-                                if (link.url.includes('/api/stream-resolve')) {
-                                  const res = await fetch(link.url);
-                                  const data = await res.json();
-                                  if (data.videoUrl) {
-                                    finalUrl = data.videoUrl;
-                                    console.log('Resolved stream URL:', finalUrl);
-                                  } else if (data.error) {
-                                    console.error('Stream resolve error:', data.error);
-                                    toast.error('Could not resolve video stream: ' + data.error);
-                                    return;
-                                  } else {
-                                    toast.error('Could not resolve video stream');
-                                    return;
-                                  }
-                                }
-                                
-                                // Use proxy for external streaming URLs to avoid CORS issues
-                                const videoUrl = needsProxy(finalUrl) ? `/api/proxy?url=${encodeURIComponent(finalUrl)}` : finalUrl;
-                                setWatching({ url: videoUrl, name: details.name });
-                              } catch (error) {
-                                console.error('Error resolving stream:', error);
-                                toast.error('Failed to resolve video stream');
-                              }
-                            }}
-                              className="flex items-center justify-between p-4 bg-pink-600/5 hover:bg-pink-600/10 border border-pink-600/10 hover:border-pink-600/50 rounded-2xl transition-all group">
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 bg-pink-600 rounded-lg flex items-center justify-center shadow-lg shadow-pink-600/20">
-                                  <Play className="w-4 h-4 text-white fill-current" />
+                    {/* Quality dropdowns: tap a quality to reveal its Download + Watch Online links */}
+                    {qualityGroups.length > 0 && (
+                      <div className="space-y-2">
+                        {qualityGroups.map(group => {
+                          const isOpen = openQuality === group.label;
+                          const countParts: string[] = [];
+                          if (group.download.length > 0) countParts.push(`${group.download.length} Download`);
+                          if (group.watch.length > 0) countParts.push(`${group.watch.length} Watch`);
+                          return (
+                            <div key={group.label} className="border border-white/5 rounded-2xl overflow-hidden bg-white/[0.02]">
+                              <button onClick={() => setOpenQuality(isOpen ? null : group.label)}
+                                className="w-full flex items-center justify-between p-4 hover:bg-white/5 transition-all">
+                                <div className="flex items-center gap-3">
+                                  <span className="px-2.5 py-1 bg-pink-600/15 border border-pink-600/30 rounded-lg text-[11px] font-black uppercase tracking-widest text-pink-400">
+                                    {group.label === "OTHER" ? "Servers" : group.label}
+                                  </span>
+                                  <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold">
+                                    {countParts.join(" · ")}
+                                  </span>
                                 </div>
-                                <span className="font-bold text-sm text-zinc-200 group-hover:text-white text-left">{link.name}</span>
-                              </div>
-                              <ChevronRight className="w-4 h-4 text-pink-600/50 group-hover:text-pink-600 transition-transform group-hover:translate-x-1 shrink-0" />
-                            </button>
-                              ))}
+                                <ChevronRight className={`w-4 h-4 transition-transform shrink-0 ${isOpen ? "rotate-90 text-pink-500" : "text-zinc-500"}`} />
+                              </button>
+                              <AnimatePresence initial={false}>
+                                {isOpen && (
+                                  <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
+                                    <div className="px-4 pb-4 pt-1 space-y-4 border-t border-white/5">
+                                      {group.watch.length > 0 && (
+                                        <div className="space-y-2">
+                                          <div className="flex items-center gap-2 pt-2">
+                                            <Play className="w-3.5 h-3.5 text-pink-600" />
+                                            <span className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Watch Online</span>
+                                          </div>
+                                          {group.watch.map((link, i) => (
+                                            <button key={i}
+                                              onClick={async () => {
+                                                try {
+                                                  let finalUrl = link.url;
+                                                  if (link.url.includes('/api/stream-resolve')) {
+                                                    const res = await fetch(link.url);
+                                                    const data = await res.json();
+                                                    if (data.videoUrl) {
+                                                      finalUrl = data.videoUrl;
+                                                      console.log('Resolved stream URL:', finalUrl);
+                                                    } else if (data.error) {
+                                                      console.error('Stream resolve error:', data.error);
+                                                      toast.error('Could not resolve video stream: ' + data.error);
+                                                      return;
+                                                    } else {
+                                                      toast.error('Could not resolve video stream');
+                                                      return;
+                                                    }
+                                                  }
+                                                  const videoUrl = needsProxy(finalUrl) ? `/api/proxy?url=${encodeURIComponent(finalUrl)}` : finalUrl;
+                                                  setWatching({ url: videoUrl, name: details.name });
+                                                } catch (error) {
+                                                  console.error('Error resolving stream:', error);
+                                                  toast.error('Failed to resolve video stream');
+                                                }
+                                              }}
+                                              className="w-full flex items-center justify-between p-4 bg-pink-600/5 hover:bg-pink-600/10 border border-pink-600/10 hover:border-pink-600/50 rounded-2xl transition-all group">
+                                              <div className="flex items-center gap-3 min-w-0">
+                                                <div className="w-8 h-8 bg-pink-600 rounded-lg flex items-center justify-center shadow-lg shadow-pink-600/20 shrink-0">
+                                                  <Play className="w-4 h-4 text-white fill-current" />
+                                                </div>
+                                                <span className="font-bold text-sm text-zinc-200 group-hover:text-white text-left">{link.name}</span>
+                                              </div>
+                                              <ChevronRight className="w-4 h-4 text-pink-600/50 group-hover:text-pink-600 transition-transform group-hover:translate-x-1 shrink-0" />
+                                            </button>
+                                          ))}
+                                        </div>
+                                      )}
+                                      {group.download.length > 0 && (
+                                        <div className="space-y-2">
+                                          <div className="flex items-center gap-2 pt-2">
+                                            <Download className="w-3.5 h-3.5 text-zinc-500" />
+                                            <span className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Download Links</span>
+                                          </div>
+                                          {group.download.map((link, i) => (
+                                            <a key={i} href={link.url} target="_blank" rel="noopener noreferrer"
+                                              className="flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-pink-600/50 rounded-2xl transition-all group">
+                                              <span className="font-semibold text-zinc-300 group-hover:text-white text-sm text-left">{link.name}</span>
+                                              <div className="w-10 h-10 bg-pink-600/10 rounded-xl flex items-center justify-center group-hover:bg-pink-600 transition-colors shrink-0 ml-2">
+                                                <Download className="w-5 h-5 text-pink-600 group-hover:text-white" />
+                                              </div>
+                                            </a>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
                             </div>
-                          </div>
-                        ))}
-                        <div className="h-px bg-white/5 my-4" />
+                          );
+                        })}
                       </div>
                     )}
 
-                    {/* Download / Sub-items */}
-                    <div className="space-y-3">
-                      {details.serverLinks.length > 0 ? (
-                        <>
-                          <div className="flex items-center gap-2 mb-4">
-                            <Download className="w-4 h-4 text-zinc-500" />
-                            <span className="text-xs font-black uppercase tracking-widest text-zinc-500">Download Links</span>
-                          </div>
-                          <div className="p-4 bg-pink-600/10 border border-pink-600/20 rounded-2xl text-center mb-4">
-                            <p className="text-xs text-pink-500 font-black uppercase tracking-widest">Server 2 Gateway Bypassed ✓</p>
-                          </div>
-                          {groupByQuality(details.serverLinks).map(group => (
-                            <div key={group.label} className="space-y-2">
-                              <div className="text-[10px] font-black uppercase tracking-widest text-zinc-600 pl-1">
-                                {group.label === "OTHER" ? "Servers" : group.label}
-                              </div>
-                              {group.links.map((link, i) => (
-                                <a key={i} href={link.url} target="_blank" rel="noopener noreferrer"
-                                  className="flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-pink-600/50 rounded-2xl transition-all group">
-                                  <span className="font-semibold text-zinc-300 group-hover:text-white text-sm text-left">{link.name}</span>
-                                  <div className="w-10 h-10 bg-pink-600/10 rounded-xl flex items-center justify-center group-hover:bg-pink-600 transition-colors shrink-0 ml-2">
-                                    <Download className="w-5 h-5 text-pink-600 group-hover:text-white" />
-                                  </div>
-                                </a>
-                              ))}
-                            </div>
-                          ))}
-                        </>
-                      ) : details.items.length > 0 ? (
-                        <>
-                          <div className="flex items-center gap-2 mb-4">
-                            <Download className="w-4 h-4 text-zinc-500" />
-                            <span className="text-xs font-black uppercase tracking-widest text-zinc-500">
-                              {details.items[0].url.includes("/download/") ? "Download Files" : "Select Quality / Version"}
-                            </span>
-                          </div>
-                          {details.items
-                            .filter(item => item.name.toLowerCase().includes(subSearch.toLowerCase()))
-                            .map((item, i) => (
-                              <button key={i} onClick={() => drillDown(item)}
-                                className="w-full flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-pink-600/50 rounded-2xl transition-all group">
-                                <span className="text-sm font-medium text-zinc-300 group-hover:text-white text-left">{item.name}</span>
-                                <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-pink-600 transition-transform group-hover:translate-x-1 shrink-0" />
-                              </button>
-                            ))}
-                          {details.items.filter(i => i.name.toLowerCase().includes(subSearch.toLowerCase())).length === 0 && subSearch && (
-                            <div className="py-12 text-center">
-                              <Search className="w-8 h-8 text-zinc-800 mx-auto mb-4" />
-                              <p className="text-zinc-600 text-sm">No results for &quot;{subSearch}&quot;</p>
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <div className="py-12 text-center">
-                          <Film className="w-10 h-10 text-zinc-800 mx-auto mb-4" />
-                          <p className="text-zinc-500 text-sm font-medium">No links found</p>
-                          <p className="text-zinc-700 text-xs mt-1">Try navigating back and selecting a different option</p>
+                    {/* Sub-items navigation when no direct download links are present */}
+                    {details.serverLinks.length === 0 && details.items.length > 0 && (
+                      <>
+                        <div className="flex items-center gap-2 mb-4">
+                          <Download className="w-4 h-4 text-zinc-500" />
+                          <span className="text-xs font-black uppercase tracking-widest text-zinc-500">
+                            {details.items[0].url.includes("/download/") ? "Download Files" : "Select Quality / Version"}
+                          </span>
                         </div>
-                      )}
-                    </div>
+                        {details.items
+                          .filter(item => item.name.toLowerCase().includes(subSearch.toLowerCase()))
+                          .map((item, i) => (
+                            <button key={i} onClick={() => drillDown(item)}
+                              className="w-full flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-pink-600/50 rounded-2xl transition-all group">
+                              <span className="text-sm font-medium text-zinc-300 group-hover:text-white text-left">{item.name}</span>
+                              <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-pink-600 transition-transform group-hover:translate-x-1 shrink-0" />
+                            </button>
+                          ))}
+                        {details.items.filter(i => i.name.toLowerCase().includes(subSearch.toLowerCase())).length === 0 && subSearch && (
+                          <div className="py-12 text-center">
+                            <Search className="w-8 h-8 text-zinc-800 mx-auto mb-4" />
+                            <p className="text-zinc-600 text-sm">No results for &quot;{subSearch}&quot;</p>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {qualityGroups.length === 0 && details.items.length === 0 && (
+                      <div className="py-12 text-center">
+                        <Film className="w-10 h-10 text-zinc-800 mx-auto mb-4" />
+                        <p className="text-zinc-500 text-sm font-medium">No links found</p>
+                        <p className="text-zinc-700 text-xs mt-1">Try navigating back and selecting a different option</p>
+                      </div>
+                    )}
                   </div>
                 ) : null}
               </div>
