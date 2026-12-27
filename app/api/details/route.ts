@@ -74,6 +74,52 @@ function wrapWatchLinks(links: { name: string; url: string }[]): { name: string;
   );
 }
 
+/** Markup that only exists on the FINAL chain page (real download/watch targets). */
+const FINAL_HREF_RE =
+  /href="(?:https?:\/\/)?(?:download\.fastbytes\.xyz\/download\.php|download\.isaidub\.dad\/download\.php|play\.onestream\.today|dub\.onestream\.today|(?:cdn|s\d+)\.[^"]*\.(?:mp4|mkv|m3u8))[^"]*"/i;
+
+/** Find the next intermediate "Download Server" hop on a chain page. */
+function findDownloadHop(html: string): string | null {
+  const re = /<a[^>]+href="(https?:\/\/[^"#]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    const url = m[1].trim();
+    const text = m[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (/\.(?:jpe?g|png|gif|webp|css|js|ico|svg)(?:\?|$)/i.test(url)) continue;
+    if (/telegram|facebook|twitter|whatsapp|instagram|youtube|google|cloudflare/i.test(url)) continue;
+    if (!/^download/i.test(text)) continue;
+    if (FINAL_HREF_RE.test(`href="${url}"`)) continue;
+    return url;
+  }
+  return null;
+}
+
+/**
+ * Follow a download chain through intermediate "Download Server" hops until
+ * the page exposes the final links. Handles both legacy hops
+ * (download.moviespage.xyz, dubpage.xyz, dubmv.xyz) and newer ones
+ * (view.kollyview.xyz/open/file/…), max 5 hops.
+ */
+async function followChain(startFullUrl: string, siteBase: string): Promise<string> {
+  let url = startFullUrl;
+  let referer = siteBase;
+  let html = await fetchHtml(url, referer);
+  const seen = new Set<string>([url]);
+
+  for (let hop = 0; hop < 5; hop++) {
+    if (FINAL_HREF_RE.test(html)) break;
+    const next = findDownloadHop(html);
+    if (!next || seen.has(next)) break;
+    console.log(`chain hop ${hop + 1}: ${next}`);
+    seen.add(next);
+    referer = url;
+    url = next;
+    html = await fetchHtml(url, referer);
+  }
+
+  return html;
+}
+
 /**
  * Moviesda download chain (verified live on moviesda38.com):
  * /download/slug/ → download.moviespage.xyz/download/file/ID
@@ -88,31 +134,10 @@ async function resolveMoviesdaChain(
   watchLinks: { name: string; url: string }[];
 }> {
   const fullUrl = pageUrl.startsWith("http") ? pageUrl : `${siteBase}${pageUrl}`;
-  const html1 = await fetchHtml(fullUrl, siteBase);
 
-  // Step 1: download.moviespage.xyz/download/file/ID
-  const step1 = extractHrefLinks(
-    html1,
-    /href="(https?:\/\/download\.moviespage\.xyz\/download\/file\/\d+)"[^>]*>([^<]+)/gi
-  );
-
-  let html3 = "";
-
-  if (step1.length > 0) {
-    const html2 = await fetchHtml(step1[0].url, siteBase);
-    // Step 2: movies.downloadpage.xyz/download/page/ID
-    const step2 = extractHrefLinks(
-      html2,
-      /href="(https?:\/\/movies\.downloadpage\.xyz\/download\/page\/\d+)"[^>]*>([^<]+)/gi
-    );
-    if (step2.length > 0) {
-      html3 = await fetchHtml(step2[0].url, step1[0].url);
-    } else {
-      html3 = html2;
-    }
-  } else {
-    html3 = html1;
-  }
+  // Follow intermediate hops (download.moviespage.xyz, view.kollyview.xyz, …)
+  // until the final page with fastbytes + onestream links is reached.
+  const html3 = await followChain(fullUrl, siteBase);
 
   // Download links: fastbytes download.php, CDN hosts, direct video files
   const dlLinks = dedupe([
@@ -182,30 +207,10 @@ async function resolveIsaidubChain(
   watchLinks: { name: string; url: string }[];
 }> {
   const fullUrl = pageUrl.startsWith("http") ? pageUrl : `${siteBase}${pageUrl}`;
-  const html1 = await fetchHtml(fullUrl, siteBase);
 
-  // Step 1: dubpage.xyz/download/view/ID
-  const step1 = extractHrefLinks(
-    html1,
-    /href="(https?:\/\/dubpage\.xyz\/download\/view\/\d+)"[^>]*>([^<]+)/gi
-  );
-
-  let html3 = "";
-  if (step1.length > 0) {
-    const html2 = await fetchHtml(step1[0].url, siteBase);
-    // Step 2: dubmv.xyz (and legacy dubmv.top)/download/file/ID
-    const step2 = extractHrefLinks(
-      html2,
-      /href="(https?:\/\/dubmv\.(?:xyz|top)\/download\/file\/\d+)"[^>]*>([^<]+)/gi
-    );
-    if (step2.length > 0) {
-      html3 = await fetchHtml(step2[0].url, step1[0].url);
-    } else {
-      html3 = html2;
-    }
-  } else {
-    html3 = html1;
-  }
+  // Follow intermediate hops (dubpage.xyz, dubmv.xyz, …) until the final
+  // page with isaidub.dad + dub.onestream links is reached.
+  const html3 = await followChain(fullUrl, siteBase);
 
   // Download links: isaidub.dad download.php, dubshare CDN, direct video files
   const dlLinks = dedupe([
